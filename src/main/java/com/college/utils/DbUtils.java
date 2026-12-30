@@ -1,16 +1,24 @@
 package com.college.utils;
 
+import com.college.models.AppUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Component;
+
+import java.time.Duration;
+import java.util.Optional;
 
 @Component
 public class DbUtils implements ApplicationRunner {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(DbUtils.class);
+    private static final RowMapper<AppUser> USER_MAPPER = (row, index) -> new AppUser(
+            row.getLong("id"), row.getString("username"),
+            row.getString("display_name"), row.getString("scope"));
     private final JdbcTemplate jdbcTemplate;
 
     public DbUtils(JdbcTemplate jdbcTemplate) {
@@ -122,6 +130,16 @@ public class DbUtils implements ApplicationRunner {
             )
         """);
 
+        // 8. חיבורים פעילים. נשמר רק גיבוב של קוד החיבור, לא הקוד עצמו
+        jdbcTemplate.execute("""
+            CREATE TABLE IF NOT EXISTS user_sessions (
+                token_hash CHAR(64) PRIMARY KEY,
+                user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                expires_at TIMESTAMPTZ NOT NULL
+            )
+        """);
+
         // אינדקסים לביצועים מהירים בסימולציה של 1,000+ חברים
         jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_users_scope ON users(scope)");
         jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_proposals_scope ON proposals(scope)");
@@ -129,6 +147,56 @@ public class DbUtils implements ApplicationRunner {
         jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_topic_delegations_delegate ON topic_delegations(delegate_id)");
         jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_votes_proposal ON votes(proposal_id)");
         jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_events_proposal ON vote_events(proposal_id, id)");
+    }
+
+    // --- משתמשים ---
+
+    /** מחזיר ריק אם שם המשתמש תפוס, גם כששתי הרשמות מגיעות יחד. */
+    public Optional<AppUser> insertUser(String username, String displayName, String passwordHash) {
+        return jdbcTemplate.query("""
+            INSERT INTO users (username, display_name, password_hash)
+            VALUES (?, ?, ?)
+            ON CONFLICT (username) DO NOTHING
+            RETURNING id, username, display_name, scope
+        """, USER_MAPPER, username, displayName, passwordHash).stream().findFirst();
+    }
+
+    public Optional<AppUser> findUserByUsername(String username) {
+        return jdbcTemplate.query(
+                "SELECT id, username, display_name, scope FROM users WHERE username = ?",
+                USER_MAPPER, username).stream().findFirst();
+    }
+
+    /** חברי הסימולציה אינם אנשים אמיתיים ולכן אי אפשר להתחבר בשמם. */
+    public Optional<String> findPasswordHash(String username) {
+        return jdbcTemplate.queryForList(
+                "SELECT password_hash FROM users WHERE username = ? AND scope <> 'SIM_1000'",
+                String.class, username).stream().findFirst();
+    }
+
+    // --- חיבורים ---
+
+    public void insertSession(String tokenHash, long userId, Duration length) {
+        jdbcTemplate.update("""
+            INSERT INTO user_sessions (token_hash, user_id, expires_at)
+            VALUES (?, ?, NOW() + ? * INTERVAL '1 second')
+        """, tokenHash, userId, length.toSeconds());
+    }
+
+    public Optional<AppUser> findUserBySession(String tokenHash) {
+        return jdbcTemplate.query("""
+            SELECT u.id, u.username, u.display_name, u.scope
+            FROM user_sessions s JOIN users u ON u.id = s.user_id
+            WHERE s.token_hash = ? AND s.expires_at > NOW()
+        """, USER_MAPPER, tokenHash).stream().findFirst();
+    }
+
+    public void deleteSession(String tokenHash) {
+        jdbcTemplate.update("DELETE FROM user_sessions WHERE token_hash = ?", tokenHash);
+    }
+
+    public void deleteExpiredSessions() {
+        jdbcTemplate.update("DELETE FROM user_sessions WHERE expires_at <= NOW()");
     }
 
     public boolean isTeamSchemaActive() {

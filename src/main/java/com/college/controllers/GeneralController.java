@@ -1,5 +1,7 @@
 package com.college.controllers;
 
+import com.college.config.AuthInterceptor;
+import com.college.models.AppUser;
 import com.college.responses.BasicResponse;
 import com.college.responses.SystemInfoResponse;
 import com.college.responses.TeamMembersResponse;
@@ -15,7 +17,6 @@ import java.util.List;
 import java.util.Map;
 
 @RestController
-@CrossOrigin(origins = "http://localhost:5173")
 public class GeneralController {
 
     @Autowired
@@ -43,9 +44,12 @@ public class GeneralController {
 
     // --- האצלה כללית ---
     @PostMapping("/delegate-general")
-    public ResponseEntity<?> setGeneralDelegation(@RequestParam long delegatorId, @RequestParam long delegateId) {
+    public ResponseEntity<?> setGeneralDelegation(
+            @RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser user,
+            @RequestParam long delegateId
+    ) {
         try {
-            delegationService.setGeneralDelegation(delegatorId, delegateId);
+            delegationService.setGeneralDelegation(user.id(), delegateId);
             return ResponseEntity.ok(Map.of("success", true, "message", "הנציג הכללי נשמר בהצלחה"));
         } catch (IllegalArgumentException | IllegalStateException e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
@@ -53,20 +57,20 @@ public class GeneralController {
     }
 
     @DeleteMapping("/delegate-general")
-    public ResponseEntity<?> removeGeneralDelegation(@RequestParam long delegatorId) {
-        delegationService.removeGeneralDelegation(delegatorId);
+    public ResponseEntity<?> removeGeneralDelegation(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser user) {
+        delegationService.removeGeneralDelegation(user.id());
         return ResponseEntity.ok(Map.of("success", true, "message", "האצלה כללית הוסרה"));
     }
 
     // --- האצלה לפי נושא ---
     @PostMapping("/delegate-topic")
     public ResponseEntity<?> setTopicDelegation(
-            @RequestParam long delegatorId,
+            @RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser user,
             @RequestParam String topic,
             @RequestParam long delegateId
     ) {
         try {
-            delegationService.setTopicDelegation(delegatorId, topic, delegateId);
+            delegationService.setTopicDelegation(user.id(), topic, delegateId);
             return ResponseEntity.ok(Map.of("success", true, "message", "הנציג לנושא '" + topic + "' נשמר בהצלחה"));
         } catch (IllegalArgumentException | IllegalStateException e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
@@ -74,16 +78,22 @@ public class GeneralController {
     }
 
     @DeleteMapping("/delegate-topic")
-    public ResponseEntity<?> removeTopicDelegation(@RequestParam long delegatorId, @RequestParam String topic) {
-        delegationService.removeTopicDelegation(delegatorId, topic);
+    public ResponseEntity<?> removeTopicDelegation(
+            @RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser user,
+            @RequestParam String topic
+    ) {
+        delegationService.removeTopicDelegation(user.id(), topic);
         return ResponseEntity.ok(Map.of("success", true, "message", "האצלה לנושא הוסרה"));
     }
 
     // --- המסלול של הקול שלי ---
     @GetMapping("/trace-vote-path")
-    public ResponseEntity<?> traceVotePath(@RequestParam long proposalId, @RequestParam long userId) {
+    public ResponseEntity<?> traceVotePath(
+            @RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser user,
+            @RequestParam long proposalId
+    ) {
         try {
-            List<Map<String, Object>> path = delegationService.traceVotePath(proposalId, userId);
+            List<Map<String, Object>> path = delegationService.traceVotePath(proposalId, user.id());
             return ResponseEntity.ok(Map.of("success", true, "path", path));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));

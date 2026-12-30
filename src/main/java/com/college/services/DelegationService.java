@@ -25,6 +25,7 @@ public class DelegationService {
         if (delegatorId == delegateId) {
             throw new IllegalArgumentException("לא ניתן להאציל קול לעצמך.");
         }
+        requireSameCommunity(delegatorId, delegateId);
 
         // 1. בדיקת מעגל בהאצלה הכללית בלבד
         if (createsCycle(delegatorId, delegateId, null)) {
@@ -58,6 +59,7 @@ public class DelegationService {
         if (delegatorId == delegateId) {
             throw new IllegalArgumentException("לא ניתן להאציל קול לעצמך.");
         }
+        requireSameCommunity(delegatorId, delegateId);
         String cleanTopic = topic.trim();
         if (cleanTopic.isEmpty()) {
             throw new IllegalArgumentException("חובה לציין נושא תקין.");
@@ -73,6 +75,17 @@ public class DelegationService {
             ON CONFLICT (delegator_id, topic)
             DO UPDATE SET delegate_id = EXCLUDED.delegate_id, updated_at = NOW()
         """, delegatorId, cleanTopic, delegateId);
+    }
+
+    /** הנציג חייב להיות משתמש קיים מאותה קהילה, כדי שנתוני הסימולציה לא יתערבבו באמיתיים. */
+    private void requireSameCommunity(long delegatorId, long delegateId) {
+        Integer matches = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM users a JOIN users b ON a.scope = b.scope WHERE a.id = ? AND b.id = ?",
+                Integer.class, delegatorId, delegateId
+        );
+        if (matches == null || matches == 0) {
+            throw new IllegalArgumentException("הנציג שנבחר לא נמצא בקהילה שלך.");
+        }
     }
 
     /**
