@@ -6,6 +6,7 @@
 - **חברי הצוות:** Tehila Elashvili, Yanir Katanov, Tal Dalal
 - **האתר:** [liquid-democracy-client-tyt](https://github.com/TehilaElashvili/liquid-democracy-client-tyt)
 - **יומן העבודה עם סוכני AI:** [AI_LOG.md](AI_LOG.md)
+- **ארכיטקטורת השרת והאתר:** [ARCHITECTURE.md](ARCHITECTURE.md)
 
 ## הרצה
 
