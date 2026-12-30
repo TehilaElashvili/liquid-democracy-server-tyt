@@ -7,9 +7,9 @@ public class Definitions {
     public static final String TEAM_NAME = "tyt";
 
     public static final List<String> TEAM_MEMBERS = List.of(
-            "TEHILA ELASHVILI",
-            "YANIR KATANOV",
-            "TAL DALAL"
+            "Tehila Elashvili",
+            "Yanir Katanov",
+            "Tal Dalal"
     );
 
     public static void validateTeam() {
