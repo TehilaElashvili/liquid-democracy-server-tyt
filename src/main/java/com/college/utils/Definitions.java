@@ -12,6 +12,16 @@ public class Definitions {
             "Tal Dalal"
     );
 
+    // רשימה קבועה, כדי שהצעה ונציג לנושא ישתמשו תמיד באותו שם נושא בדיוק.
+    public static final List<String> TOPICS = List.of(
+            "תחבורה",
+            "לימודים",
+            "תרבות ואירועים",
+            "קמפוס ושירותים",
+            "תקציב",
+            "אחר"
+    );
+
     public static void validateTeam() {
         if (TEAM_NAME == null || !TEAM_NAME.matches("[a-z][a-z0-9_]{0,62}")
                 || TEAM_NAME.equals("public") || TEAM_NAME.equals("information_schema")

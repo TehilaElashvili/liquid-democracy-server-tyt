@@ -6,6 +6,7 @@ public class ErrorResponse extends BasicResponse {
     public static final int USERNAME_TAKEN = 11;
     public static final int WRONG_CREDENTIALS = 12;
     public static final int NOT_LOGGED_IN = 13;
+    public static final int NOT_FOUND = 14;
 
     private final String message;
 

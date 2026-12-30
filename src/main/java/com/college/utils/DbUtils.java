@@ -1,6 +1,7 @@
 package com.college.utils;
 
 import com.college.models.AppUser;
+import com.college.models.Proposal;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
@@ -10,6 +11,10 @@ import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 
 @Component
@@ -19,6 +24,17 @@ public class DbUtils implements ApplicationRunner {
     private static final RowMapper<AppUser> USER_MAPPER = (row, index) -> new AppUser(
             row.getLong("id"), row.getString("username"),
             row.getString("display_name"), row.getString("scope"));
+    private static final RowMapper<Proposal> PROPOSAL_MAPPER = (row, index) -> new Proposal(
+            row.getLong("id"), row.getString("title"), row.getString("description"),
+            row.getString("topic"), row.getString("author_name"),
+            row.getObject("opens_at", OffsetDateTime.class).toInstant(),
+            row.getObject("closes_at", OffsetDateTime.class).toInstant(),
+            row.getObject("created_at", OffsetDateTime.class).toInstant());
+    private static final String SELECT_PROPOSAL = """
+            SELECT p.id, p.title, p.description, p.topic, u.display_name AS author_name,
+                   p.opens_at, p.closes_at, p.created_at
+            FROM proposals p JOIN users u ON u.id = p.created_by
+        """;
     private final JdbcTemplate jdbcTemplate;
 
     public DbUtils(JdbcTemplate jdbcTemplate) {
@@ -197,6 +213,34 @@ public class DbUtils implements ApplicationRunner {
 
     public void deleteExpiredSessions() {
         jdbcTemplate.update("DELETE FROM user_sessions WHERE expires_at <= NOW()");
+    }
+
+    // --- הצעות ---
+
+    /** ההצעה נשמרת בקהילה של מי שפרסם אותה. */
+    public Proposal insertProposal(AppUser author, String title, String description, String topic,
+                                   Instant opensAt, Instant closesAt) {
+        Long id = jdbcTemplate.queryForObject("""
+            INSERT INTO proposals (title, description, topic, created_by, opens_at, closes_at, scope)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            RETURNING id
+        """, Long.class, title, description, topic, author.id(), utc(opensAt), utc(closesAt), author.scope());
+        return jdbcTemplate.queryForObject(SELECT_PROPOSAL + " WHERE p.id = ?", PROPOSAL_MAPPER, id);
+    }
+
+    public List<Proposal> findProposals(String scope) {
+        return jdbcTemplate.query(
+                SELECT_PROPOSAL + " WHERE p.scope = ? ORDER BY p.closes_at, p.id", PROPOSAL_MAPPER, scope);
+    }
+
+    public Optional<Proposal> findProposal(long id, String scope) {
+        return jdbcTemplate.query(
+                SELECT_PROPOSAL + " WHERE p.id = ? AND p.scope = ?", PROPOSAL_MAPPER, id, scope)
+                .stream().findFirst();
+    }
+
+    private static OffsetDateTime utc(Instant instant) {
+        return instant.atOffset(ZoneOffset.UTC);
     }
 
     public boolean isTeamSchemaActive() {
