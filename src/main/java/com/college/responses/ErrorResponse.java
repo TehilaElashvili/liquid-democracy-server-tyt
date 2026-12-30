@@ -7,6 +7,9 @@ public class ErrorResponse extends BasicResponse {
     public static final int WRONG_CREDENTIALS = 12;
     public static final int NOT_LOGGED_IN = 13;
     public static final int NOT_FOUND = 14;
+    public static final int VOTING_NOT_OPEN = 15;
+    public static final int SIMULATION_RUNNING = 16;
+    public static final int WATCH_ONLY = 17;
 
     private final String message;
 

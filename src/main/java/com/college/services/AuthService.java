@@ -4,6 +4,7 @@ import com.college.models.AppUser;
 import com.college.utils.DbUtils;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -28,12 +29,16 @@ public class AuthService {
     private static final int MAX_PASSWORD_BYTES = 72; // המגבלה של BCrypt
 
     private final DbUtils dbUtils;
+    private final TallyService tallyService;
+    private final TransactionTemplate transaction;
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
     private final SecureRandom random = new SecureRandom();
     private final String dummyHash = passwordEncoder.encode("no-such-user");
 
-    public AuthService(DbUtils dbUtils) {
+    public AuthService(DbUtils dbUtils, TallyService tallyService, TransactionTemplate transaction) {
         this.dbUtils = dbUtils;
+        this.tallyService = tallyService;
+        this.transaction = transaction;
     }
 
     /** יוצר משתמש חדש. מחזיר ריק אם שם המשתמש כבר תפוס. */
@@ -42,6 +47,9 @@ public class AuthService {
         String cleanName = displayName == null ? "" : displayName.trim();
         if (!cleanUsername.matches("[a-z0-9_]{3,30}")) {
             throw new IllegalArgumentException("שם המשתמש צריך להכיל 3 עד 30 תווים: אותיות באנגלית, ספרות או קו תחתון.");
+        }
+        if (cleanUsername.startsWith("sim_") || cleanUsername.startsWith("demo_")) {
+            throw new IllegalArgumentException("שמות שמתחילים ב-sim_ או ב-demo_ שמורים להדגמה.");
         }
         if (cleanName.isEmpty() || cleanName.length() > 150) {
             throw new IllegalArgumentException("יש להזין שם לתצוגה, עד 150 תווים.");
@@ -52,7 +60,20 @@ public class AuthService {
         if (isTooLong(password)) {
             throw new IllegalArgumentException("הסיסמה ארוכה מדי.");
         }
-        return dbUtils.insertUser(cleanUsername, cleanName, passwordEncoder.encode(password));
+        String hash = passwordEncoder.encode(password);
+        // חבר חדש משנה את מספר בעלי זכות ההצבעה, ולכן גם ההצטרפות מחכה בתור של הקהילה.
+        return transaction.execute(status -> {
+            tallyService.lockCommunity(DbUtils.REAL);
+            Optional<AppUser> user = dbUtils.insertUser(cleanUsername, cleanName, hash);
+            if (user.isPresent()) {
+                tallyService.openProposals(DbUtils.REAL).forEach(proposal -> tallyService.announce(proposal.id()));
+            }
+            return user;
+        });
+    }
+
+    public String hashPassword(String password) {
+        return passwordEncoder.encode(password);
     }
 
     /** מחזיר את המשתמש אם שם המשתמש והסיסמה נכונים. */

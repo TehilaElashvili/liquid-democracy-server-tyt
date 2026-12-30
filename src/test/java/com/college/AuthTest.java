@@ -1,37 +1,21 @@
 package com.college;
 
-import com.college.config.AuthInterceptor;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
-import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /** רץ מול PostgreSQL. כל בדיקה מתבטלת בסופה, ולכן לא נשארים משתמשי בדיקה במסד. */
-@SpringBootTest
-@AutoConfigureMockMvc
 @Transactional
-class AuthTest {
-
-    private static final String PASSWORD = "test-pass-" + UUID.randomUUID();
-
-    @Autowired
-    private MockMvc mvc;
-    @Autowired
-    private JdbcTemplate jdbc;
+class AuthTest extends ServerTest {
 
     private final String noa = uniqueName();
     private final String omer = uniqueName();
@@ -144,13 +128,6 @@ class AuthTest {
                 .header("Access-Control-Request-Method", "GET")).andExpect(status().isForbidden());
     }
 
-    private Cookie register(String username) throws Exception {
-        Cookie cookie = postRegister(username, PASSWORD).andExpect(status().isOk())
-                .andReturn().getResponse().getCookie(AuthInterceptor.SESSION_COOKIE);
-        assertNotNull(cookie);
-        return cookie;
-    }
-
     private ResultActions postRegister(String username, String password) throws Exception {
         return mvc.perform(post("/register").contentType(MediaType.APPLICATION_JSON).content(
                 "{\"username\":\"%s\",\"displayName\":\"בדיקה\",\"password\":\"%s\"}".formatted(username, password)));
@@ -161,17 +138,4 @@ class AuthTest {
                 "{\"username\":\"%s\",\"password\":\"%s\"}".formatted(username, password)));
     }
 
-    private long idOf(String username) {
-        Long id = jdbc.queryForObject("SELECT id FROM users WHERE username = ?", Long.class, username);
-        assertNotNull(id);
-        return id;
-    }
-
-    private List<Long> delegatesOf(String username) {
-        return jdbc.queryForList("SELECT delegate_id FROM delegations WHERE delegator_id = ?", Long.class, idOf(username));
-    }
-
-    private static String uniqueName() {
-        return "t_" + UUID.randomUUID().toString().replace("-", "").substring(0, 20);
-    }
 }

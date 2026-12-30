@@ -22,6 +22,20 @@ public class Definitions {
             "אחר"
     );
 
+    // סיסמת ארבעת משתמשי ההדגמה. היא גלויה בכוונה ומופיעה ב-README. הם מבודדים מהקהילה האמיתית.
+    public static final String DEMO_PASSWORD = "tyt-demo-arbaa-haverim";
+
+    /** שם הסכמה. בבדיקות אפשר להחליף אותו רק לשם שמתחיל בשם הצוות, למשל tyt_test. */
+    public static String schema(String override) {
+        if (override == null || override.isBlank()) {
+            return TEAM_NAME;
+        }
+        if (!override.matches(TEAM_NAME + "_[a-z0-9_]{1,30}")) {
+            throw new IllegalArgumentException("app.schema must start with " + TEAM_NAME + "_");
+        }
+        return override;
+    }
+
     public static void validateTeam() {
         if (TEAM_NAME == null || !TEAM_NAME.matches("[a-z][a-z0-9_]{0,62}")
                 || TEAM_NAME.equals("public") || TEAM_NAME.equals("information_schema")

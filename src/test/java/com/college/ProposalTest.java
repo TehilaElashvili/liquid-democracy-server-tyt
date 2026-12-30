@@ -1,71 +1,40 @@
 package com.college;
 
-import com.college.config.AuthInterceptor;
 import com.college.models.Proposal;
 import com.college.models.ProposalStatus;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Clock;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /** הדוגמה מהמטלה: פרסום ב-09:00, פתיחה ב-10:00 וסגירה ב-18:00. השעון מדומה. */
-@SpringBootTest
-@AutoConfigureMockMvc
 @Transactional
-class ProposalTest {
+class ProposalTest extends ServerTest {
 
-    private static final Instant NINE = Instant.parse("2027-01-10T09:00:00Z");
-    private static final Instant TEN = Instant.parse("2027-01-10T10:00:00Z");
-    private static final Instant SIX_PM = Instant.parse("2027-01-10T18:00:00Z");
-
-    @Autowired
-    private MockMvc mvc;
-    @Autowired
-    private JdbcTemplate jdbc;
-    @Autowired
-    private ObjectMapper json;
-    @MockitoBean
-    private Clock clock;
-
-    private final String dani = "t_" + UUID.randomUUID().toString().replace("-", "").substring(0, 20);
+    private final String dani = uniqueName();
     private Cookie session;
 
     @BeforeEach
     void logIn() throws Exception {
-        when(clock.instant()).thenReturn(NINE);
-        session = mvc.perform(post("/register").contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("username", dani, "displayName", "דני",
-                                "password", "test-" + UUID.randomUUID()))))
-                .andReturn().getResponse().getCookie(AuthInterceptor.SESSION_COOKIE);
+        session = register(dani);
     }
 
     @Test
     void opensAndClosesExactlyOnTime() throws Exception {
-        long id = publishedId(publish(Map.of()));
+        long id = publishedId(publish(session, Map.of()));
 
         assertStatusAt(id, NINE.plusSeconds(1800), "SCHEDULED");
         assertStatusAt(id, TEN.minusMillis(1), "SCHEDULED");
@@ -76,7 +45,8 @@ class ProposalTest {
 
     @Test
     void statusBoundaries() {
-        Proposal proposal = new Proposal(1, "t", "d", "אחר", "דני", TEN, SIX_PM, NINE);
+        Proposal proposal = new Proposal(1, "t", "d", "אחר", "דני", TEN, SIX_PM, NINE,
+                1, "REAL", false, false);
         assertEquals(ProposalStatus.SCHEDULED, proposal.statusAt(TEN.minusNanos(1)));
         assertEquals(ProposalStatus.OPEN, proposal.statusAt(TEN));
         assertEquals(ProposalStatus.CLOSED, proposal.statusAt(SIX_PM));
@@ -87,10 +57,10 @@ class ProposalTest {
         Map<String, Object> request = new HashMap<>();
         request.put("opensAt", null);
 
-        publish(request).andExpect(status().isCreated())
+        publish(session, request).andExpect(status().isCreated())
                 .andExpect(jsonPath("$.proposal.status").value("OPEN"))
                 .andExpect(jsonPath("$.proposal.opensAt").value(NINE.toString()))
-                .andExpect(jsonPath("$.proposal.authorName").value("דני"));
+                .andExpect(jsonPath("$.proposal.authorName").value(dani));
     }
 
     @Test
@@ -102,13 +72,13 @@ class ProposalTest {
                 Map.of("title", "  "),
                 Map.of("description", ""),
                 Map.of("topic", "נושא שלא קיים"))) {
-            publish(bad).andExpect(status().isBadRequest()).andExpect(jsonPath("$.errorCode").value(10));
+            publish(session, bad).andExpect(status().isBadRequest()).andExpect(jsonPath("$.errorCode").value(10));
         }
     }
 
     @Test
     void nobodyCanEditOrCloseAProposal() throws Exception {
-        long id = publishedId(publish(Map.of()));
+        long id = publishedId(publish(session, Map.of()));
 
         for (HttpMethod method : List.of(HttpMethod.PUT, HttpMethod.PATCH, HttpMethod.DELETE, HttpMethod.POST)) {
             mvc.perform(request(method, "/proposals/" + id).cookie(session)
@@ -119,7 +89,7 @@ class ProposalTest {
 
     @Test
     void communitiesDoNotSeeEachOthersProposals() throws Exception {
-        long id = publishedId(publish(Map.of()));
+        long id = publishedId(publish(session, Map.of()));
         mvc.perform(get("/proposals").cookie(session)).andExpect(jsonPath("$.proposals[*].id", hasItem((int) id)));
 
         jdbc.update("UPDATE users SET scope = 'TEST_4' WHERE username = ?", dani);
@@ -136,21 +106,8 @@ class ProposalTest {
                 .andExpect(status().isUnauthorized());
     }
 
-    private ResultActions publish(Map<String, Object> changes) throws Exception {
-        Map<String, Object> body = new HashMap<>(Map.of("title", "הסעה לקמפוס", "description", "להוסיף הסעה בערב",
-                "topic", "תחבורה", "opensAt", TEN.toString(), "closesAt", SIX_PM.toString()));
-        body.putAll(changes);
-        return mvc.perform(post("/proposals").cookie(session)
-                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body)));
-    }
-
-    private long publishedId(ResultActions result) throws Exception {
-        return json.readTree(result.andExpect(status().isCreated()).andReturn().getResponse().getContentAsString())
-                .at("/proposal/id").asLong();
-    }
-
     private void assertStatusAt(long id, Instant time, String expected) throws Exception {
-        when(clock.instant()).thenReturn(time);
+        setTime(time);
         mvc.perform(get("/proposals/" + id).cookie(session)).andExpect(jsonPath("$.proposal.status").value(expected));
     }
 }

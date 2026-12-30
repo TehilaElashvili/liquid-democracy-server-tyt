@@ -2,6 +2,7 @@ package com.college;
 
 import com.college.utils.Definitions;
 import com.zaxxer.hikari.HikariDataSource;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.autoconfigure.jdbc.DataSourceProperties;
@@ -17,12 +18,12 @@ public class Main {
     }
 
     @Bean
-    public HikariDataSource dataSource(DataSourceProperties properties) {
+    public HikariDataSource dataSource(DataSourceProperties properties, @Value("${app.schema:}") String schema) {
         Definitions.validateTeam();
         HikariDataSource dataSource = properties.initializeDataSourceBuilder()
                 .type(HikariDataSource.class).build();
         // כל חיבור חדש יעבוד בסכמת הצוות, גם כשהשרת מטפל בכמה בקשות במקביל.
-        dataSource.setSchema(Definitions.TEAM_NAME);
+        dataSource.setSchema(Definitions.schema(schema));
         return dataSource;
     }
 }

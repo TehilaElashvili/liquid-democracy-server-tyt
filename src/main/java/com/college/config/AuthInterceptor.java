@@ -4,6 +4,7 @@ import com.college.models.AppUser;
 import com.college.responses.ErrorResponse;
 import com.college.services.AuthService;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -38,6 +39,9 @@ public class AuthInterceptor implements HandlerInterceptor {
             throws IOException {
         if (HttpMethod.OPTIONS.matches(request.getMethod())) {
             return true; // בדיקת CORS מקדימה של הדפדפן, נשלחת בלי עוגיות
+        }
+        if (request.getDispatcherType() == DispatcherType.ASYNC) {
+            return true; // סיום של חיבור חי שכבר נבדק כשנפתח
         }
         Cookie cookie = WebUtils.getCookie(request, SESSION_COOKIE);
         Optional<AppUser> user = authService.findLoggedInUser(cookie == null ? null : cookie.getValue());

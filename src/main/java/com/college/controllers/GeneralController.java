@@ -3,6 +3,7 @@ package com.college.controllers;
 import com.college.config.AuthInterceptor;
 import com.college.models.AppUser;
 import com.college.responses.BasicResponse;
+import com.college.responses.MembersResponse;
 import com.college.responses.SystemInfoResponse;
 import com.college.responses.TeamMembersResponse;
 import com.college.services.DelegationService;
@@ -62,6 +63,14 @@ public class GeneralController {
         return ResponseEntity.ok(Map.of("success", true, "message", "האצלה כללית הוסרה"));
     }
 
+    /** חברי הקהילה שאפשר לבחור כנציגים, והנציג הכללי הנוכחי. */
+    @GetMapping("/members")
+    public MembersResponse getMembers(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser user) {
+        return new MembersResponse(
+                dbUtils.findMembers(user.scope()).stream().filter(member -> member.id() != user.id()).toList(),
+                delegationService.findGeneralDelegate(user.id()).orElse(null));
+    }
+
     // --- האצלה לפי נושא ---
     @PostMapping("/delegate-topic")
     public ResponseEntity<?> setTopicDelegation(
@@ -82,8 +91,12 @@ public class GeneralController {
             @RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser user,
             @RequestParam String topic
     ) {
-        delegationService.removeTopicDelegation(user.id(), topic);
-        return ResponseEntity.ok(Map.of("success", true, "message", "האצלה לנושא הוסרה"));
+        try {
+            delegationService.removeTopicDelegation(user.id(), topic);
+            return ResponseEntity.ok(Map.of("success", true, "message", "האצלה לנושא הוסרה"));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        }
     }
 
     // --- המסלול של הקול שלי ---

@@ -3,7 +3,8 @@ package com.college.models;
 import java.time.Instant;
 
 public record Proposal(long id, String title, String description, String topic, String authorName,
-                       Instant opensAt, Instant closesAt, Instant createdAt) {
+                       Instant opensAt, Instant closesAt, Instant createdAt,
+                       long authorId, String scope, boolean simulation, boolean finalized) {
 
     /**
      * המצב מחושב מהמועדים בכל פעם מחדש ולא נשמר במסד, ולכן הוא מתחלף בדיוק בזמן.

@@ -29,6 +29,11 @@ public class ProposalService {
     /** opensAt ריק פירושו פתיחה מיידית לפי שעון השרת. */
     public Proposal publish(AppUser author, String title, String description, String topic,
                             Instant opensAt, Instant closesAt) {
+        return publish(author, title, description, topic, opensAt, closesAt, author.scope(), false);
+    }
+
+    Proposal publish(AppUser author, String title, String description, String topic,
+                     Instant opensAt, Instant closesAt, String scope, boolean simulation) {
         String cleanTitle = requireText(title, MAX_TITLE, "כותרת");
         String cleanDescription = requireText(description, MAX_DESCRIPTION, "הסבר");
         if (topic == null || !Definitions.TOPICS.contains(topic)) {
@@ -42,17 +47,19 @@ public class ProposalService {
         if (closesAt == null || !closesAt.isAfter(opening)) {
             throw new IllegalArgumentException("מועד הסיום צריך להיות אחרי מועד הפתיחה.");
         }
-        return dbUtils.insertProposal(author, cleanTitle, cleanDescription, topic, opening, closesAt);
+        return dbUtils.insertProposal(author.id(), cleanTitle, cleanDescription, topic, opening, closesAt,
+                scope, simulation);
     }
 
-    /** כל ההצעות בקהילה של המשתמש. */
+    /** ההצעות בקהילה של המשתמש, וגם הסימולציות שכולם רשאים לצפות בהן. */
     public List<Proposal> findAll(AppUser viewer) {
-        return dbUtils.findProposals(viewer.scope());
+        return dbUtils.findVisibleProposals(viewer.scope());
     }
 
     /** מחזיר ריק גם כשההצעה קיימת אבל שייכת לקהילה אחרת. */
     public Optional<Proposal> find(AppUser viewer, long proposalId) {
-        return dbUtils.findProposal(proposalId, viewer.scope());
+        return dbUtils.findProposal(proposalId)
+                .filter(proposal -> proposal.simulation() || proposal.scope().equals(viewer.scope()));
     }
 
     private static String requireText(String value, int maxLength, String fieldName) {

@@ -1,5 +1,8 @@
 package com.college.services;
 
+import com.college.models.*;
+import com.college.utils.DbUtils;
+import com.college.utils.Definitions;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -11,44 +14,41 @@ import java.util.*;
 public class DelegationService {
 
     private final JdbcTemplate jdbcTemplate;
+    private final DbUtils dbUtils;
+    private final TallyService tallyService;
 
-    public DelegationService(JdbcTemplate jdbcTemplate) {
+    public DelegationService(JdbcTemplate jdbcTemplate, DbUtils dbUtils, TallyService tallyService) {
         this.jdbcTemplate = jdbcTemplate;
+        this.dbUtils = dbUtils;
+        this.tallyService = tallyService;
     }
 
     /**
      * הגדרת נציג כללי (לכל הנושאים שאין בהם נציג ספציפי).
-     * כולל בדיקת מעגלים גם עבור כלל כללי וגם עבור כל נושא קיים שבו למשתמשים יש האצלות.
      */
     @Transactional
     public void setGeneralDelegation(long delegatorId, long delegateId) {
-        if (delegatorId == delegateId) {
-            throw new IllegalArgumentException("לא ניתן להאציל קול לעצמך.");
-        }
-        requireSameCommunity(delegatorId, delegateId);
-
-        // 1. בדיקת מעגל בהאצלה הכללית בלבד
-        if (createsCycle(delegatorId, delegateId, null)) {
-            throw new IllegalStateException("האצלה זו יוצרת מעגל האצלה כללי.");
-        }
-
-        // 2. בדיקת מעגל בכל נושא שבו קיימת כבר האצלה ספציפית
-        List<String> activeTopics = jdbcTemplate.queryForList(
-                "SELECT DISTINCT topic FROM topic_delegations",
-                String.class
-        );
-        for (String topic : activeTopics) {
-            if (createsCycle(delegatorId, delegateId, topic)) {
-                throw new IllegalStateException("האצלה זו יוצרת מעגל בנושא: " + topic);
+        change(delegatorId, null, delegateId, () -> {
+            if (createsCycle(delegatorId, delegateId, null)) {
+                throw new IllegalStateException(cycleMessage(delegateId));
             }
-        }
-
-        jdbcTemplate.update("""
-            INSERT INTO delegations (delegator_id, delegate_id, updated_at)
-            VALUES (?, ?, NOW())
-            ON CONFLICT (delegator_id)
-            DO UPDATE SET delegate_id = EXCLUDED.delegate_id, updated_at = NOW()
-        """, delegatorId, delegateId);
+            // מדלגים על נושאים שבהם כבר יש למאציל נציג ספציפי, כי הנציג הכללי לא בשימוש שם.
+            List<String> affectedTopics = jdbcTemplate.queryForList("""
+                SELECT DISTINCT topic FROM topic_delegations
+                WHERE topic NOT IN (SELECT topic FROM topic_delegations WHERE delegator_id = ?)
+            """, String.class, delegatorId);
+            for (String topic : affectedTopics) {
+                if (createsCycle(delegatorId, delegateId, topic)) {
+                    throw new IllegalStateException(cycleMessage(delegateId) + " הבעיה היא בנושא: " + topic + ".");
+                }
+            }
+            jdbcTemplate.update("""
+                INSERT INTO delegations (delegator_id, delegate_id, updated_at)
+                VALUES (?, ?, NOW())
+                ON CONFLICT (delegator_id)
+                DO UPDATE SET delegate_id = EXCLUDED.delegate_id, updated_at = NOW()
+            """, delegatorId, delegateId);
+        });
     }
 
     /**
@@ -56,25 +56,88 @@ public class DelegationService {
      */
     @Transactional
     public void setTopicDelegation(long delegatorId, String topic, long delegateId) {
-        if (delegatorId == delegateId) {
-            throw new IllegalArgumentException("לא ניתן להאציל קול לעצמך.");
-        }
-        requireSameCommunity(delegatorId, delegateId);
         String cleanTopic = topic.trim();
-        if (cleanTopic.isEmpty()) {
-            throw new IllegalArgumentException("חובה לציין נושא תקין.");
+        if (!Definitions.TOPICS.contains(cleanTopic)) {
+            throw new IllegalArgumentException("יש לבחור נושא מהרשימה.");
+        }
+        change(delegatorId, cleanTopic, delegateId, () -> {
+            if (createsCycle(delegatorId, delegateId, cleanTopic)) {
+                throw new IllegalStateException(cycleMessage(delegateId) + " הבעיה היא בנושא: " + cleanTopic + ".");
+            }
+            jdbcTemplate.update("""
+                INSERT INTO topic_delegations (delegator_id, topic, delegate_id, updated_at)
+                VALUES (?, ?, ?, NOW())
+                ON CONFLICT (delegator_id, topic)
+                DO UPDATE SET delegate_id = EXCLUDED.delegate_id, updated_at = NOW()
+            """, delegatorId, cleanTopic, delegateId);
+        });
+    }
+
+    /**
+     * מחיקת האצלה כללית. מחיקה רק מקצרת שרשראות, ולכן היא לא יכולה ליצור מעגל.
+     */
+    @Transactional
+    public void removeGeneralDelegation(long delegatorId) {
+        change(delegatorId, null, null, () ->
+                jdbcTemplate.update("DELETE FROM delegations WHERE delegator_id = ?", delegatorId));
+    }
+
+    /**
+     * מחיקת האצלה לפי נושא. אחריה חוזרים לנציג הכללי, וזה עלול לסגור מעגל.
+     */
+    @Transactional
+    public void removeTopicDelegation(long delegatorId, String topic) {
+        String cleanTopic = topic.trim();
+        change(delegatorId, cleanTopic, null, () -> {
+            Long general = getGeneralOnlyDelegate(delegatorId);
+            if (general != null && createsCycle(delegatorId, general, cleanTopic)) {
+                throw new IllegalStateException("אי אפשר להסיר את הנציג לנושא " + cleanTopic
+                        + ": הקול יחזור לנציג הכללי וייווצר מעגל. אפשר לבחור נציג אחר לנושא או להחליף את הנציג הכללי.");
+            }
+            jdbcTemplate.update("DELETE FROM topic_delegations WHERE delegator_id = ? AND topic = ?",
+                    delegatorId, cleanTopic);
+        });
+    }
+
+    /** נועל, בודק ומעדכן, ואז רושם אירוע בכל הצעה פתוחה שהספירה בה השתנתה. */
+    private void change(long delegatorId, String topic, Long delegateId, Runnable checkAndUpdate) {
+        AppUser delegator = dbUtils.findUser(delegatorId)
+                .orElseThrow(() -> new IllegalArgumentException("המשתמש לא נמצא."));
+        tallyService.lockCommunity(delegator.scope());
+        if (delegateId != null) {
+            if (delegateId == delegatorId) {
+                throw new IllegalArgumentException("לא ניתן להאציל קול לעצמך.");
+            }
+            requireSameCommunity(delegatorId, delegateId);
+        }
+        Map<Proposal, Map<Long, Resolution>> before = new LinkedHashMap<>();
+        for (Proposal proposal : tallyService.openProposals(delegator.scope())) {
+            if (topic == null || topic.equals(proposal.topic())) {
+                before.put(proposal, tallyService.resolve(proposal));
+            }
         }
 
-        if (createsCycle(delegatorId, delegateId, cleanTopic)) {
-            throw new IllegalStateException("האצלה זו יוצרת מעגל בנושא: " + cleanTopic);
-        }
+        checkAndUpdate.run();
 
-        jdbcTemplate.update("""
-            INSERT INTO topic_delegations (delegator_id, topic, delegate_id, updated_at)
-            VALUES (?, ?, ?, NOW())
-            ON CONFLICT (delegator_id, topic)
-            DO UPDATE SET delegate_id = EXCLUDED.delegate_id, updated_at = NOW()
-        """, delegatorId, cleanTopic, delegateId);
+        String name = TallyService.nameFor(delegator);
+        boolean showNames = !delegator.scope().equals(DbUtils.REAL);
+        String action = delegateId == null ? "ביטול הנציג של " + name + ". "
+                : "בחירת נציג על ידי " + name
+                  + (showNames ? ": " + dbUtils.findDisplayName(delegateId) : "") + ". ";
+        before.forEach((proposal, old) -> {
+            Map<Long, Resolution> now = tallyService.resolve(proposal);
+            int affected = TallyService.countAffected(old, now);
+            if (affected > 0) {
+                tallyService.record(proposal, delegatorId,
+                        delegateId == null ? EventType.DELEGATION_REMOVED : EventType.DELEGATED, null, affected,
+                        action + TallyService.describeInfluence(affected, true), old, now);
+            }
+        });
+    }
+
+    private String cycleMessage(long delegateId) {
+        return "אי אפשר לבחור ב" + dbUtils.findDisplayName(delegateId)
+                + ": השרשרת תחזור אליך וייווצר מעגל. הנציג הקודם נשאר.";
     }
 
     /** הנציג חייב להיות משתמש קיים מאותה קהילה, כדי שנתוני הסימולציה לא יתערבבו באמיתיים. */
@@ -88,21 +151,9 @@ public class DelegationService {
         }
     }
 
-    /**
-     * מחיקת האצלה כללית.
-     */
-    public void removeGeneralDelegation(long delegatorId) {
-        jdbcTemplate.update("DELETE FROM delegations WHERE delegator_id = ?", delegatorId);
-    }
-
-    /**
-     * מחיקת האצלה לפי נושא.
-     */
-    public void removeTopicDelegation(long delegatorId, String topic) {
-        jdbcTemplate.update(
-                "DELETE FROM topic_delegations WHERE delegator_id = ? AND topic = ?",
-                delegatorId, topic.trim()
-        );
+    /** הנציג הכללי של המשתמש, אם יש. */
+    public Optional<AppUser> findGeneralDelegate(long userId) {
+        return Optional.ofNullable(getGeneralOnlyDelegate(userId)).flatMap(dbUtils::findUser);
     }
 
     /**
