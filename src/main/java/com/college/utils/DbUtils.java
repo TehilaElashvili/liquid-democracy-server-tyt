@@ -19,7 +19,7 @@ public class DbUtils implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        jdbcTemplate.execute("CREATE SCHEMA IF NOT EXISTS \"" + Definitions.TEAM_NAME + "\"");
+       jdbcTemplate.execute("CREATE SCHEMA IF NOT EXISTS \"" + Definitions.TEAM_NAME + "\"");
         if (!isTeamSchemaActive()) {
             throw new IllegalStateException("Cannot use the team schema. Check PostgreSQL permissions.");
         }
@@ -110,10 +110,23 @@ public class DbUtils implements ApplicationRunner {
             )
         """);
 
+        // 7. טבלת האצלה לפי נושא
+        jdbcTemplate.execute("""
+            CREATE TABLE IF NOT EXISTS topic_delegations (
+                delegator_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                topic VARCHAR(100) NOT NULL,
+                delegate_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY (delegator_id, topic),
+                CHECK (delegator_id <> delegate_id)
+            )
+        """);
+
         // אינדקסים לביצועים מהירים בסימולציה של 1,000+ חברים
         jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_users_scope ON users(scope)");
         jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_proposals_scope ON proposals(scope)");
         jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_delegations_delegate ON delegations(delegate_id)");
+        jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_topic_delegations_delegate ON topic_delegations(delegate_id)");
         jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_votes_proposal ON votes(proposal_id)");
         jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_events_proposal ON vote_events(proposal_id, id)");
     }
